@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Legitimate vs Suspicious Device Detection</title>
+
+<style>
+body{
+    background:#0f172a;
+    color:#e2e8f0;
+    font-family:Arial,sans-serif;
+    padding:20px;
+}
+.box{
+    max-width:950px;
+    margin:auto;
+    background:#111827;
+    border:1px solid #334155;
+    border-radius:12px;
+    padding:20px;
+}
+.good{color:#4ade80;}
+.warn{color:#facc15;}
+.bad{color:#ef4444;}
+pre{
+    background:#020617;
+    padding:15px;
+    border-radius:10px;
+    overflow:auto;
+    white-space:pre-wrap;
+}
+</style>
+</head>
+<body>
+
+<div class="box">
+<h1>Device Legitimacy Detector</h1>
+<div id="output"></div>
+</div>
+
+<script>
+
+(async function(){
+
+let risk = 0;
+let reasons = [];
+
+function add(score, reason){
+    risk += score;
+    reasons.push(`[+${score}] ${reason}`);
+}
+
+const ua = navigator.userAgent;
+const platform = navigator.platform || "";
+const vendor = navigator.vendor || "";
+const touch = navigator.maxTouchPoints || 0;
+
+// =====================================================
+// WebGL GPU
+// =====================================================
+
+let renderer = "Unknown";
+let gpuVendor = "Unknown";
+
+try{
+
+    const canvas =
+        document.createElement("canvas");
+
+    const gl =
+        canvas.getContext("webgl") ||
+        canvas.getContext("experimental-webgl");
+
+    if(gl){
+
+        const dbg =
+            gl.getExtension(
+                "WEBGL_debug_renderer_info"
+            );
+
+        if(dbg){
+
+            renderer =
+                gl.getParameter(
+                    dbg.UNMASKED_RENDERER_WEBGL
+                );
+
+            gpuVendor =
+                gl.getParameter(
+                    dbg.UNMASKED_VENDOR_WEBGL
+                );
+        }
+    }
+
+}catch(e){}
+
+// =====================================================
+// BASIC FLAGS
+// =====================================================
+
+const isIPhone =
+    /iPhone/i.test(ua);
+
+const isIPad =
+    /iPad/i.test(ua);
+
+const isAndroid =
+    /Android/i.test(ua);
+
+const isMobileUA =
+    isIPhone || isIPad || isAndroid;
+
+const isDesktopPlatform =
+    /Win|Linux x86_64|MacIntel/i.test(platform);
+
+const desktopGPU =
+    /Intel|NVIDIA|AMD|Mesa|Radeon/i.test(renderer);
+
+const appleGPU =
+    /Apple/i.test(renderer);
+
+// =====================================================
+// webdriver
+// =====================================================
+
+if(navigator.webdriver){
+    add(50, "navigator.webdriver detected");
+}
+
+// =====================================================
+// Headless UA
+// =====================================================
+
+if(/HeadlessChrome/i.test(ua)){
+    add(50, "HeadlessChrome detected");
+}
+
+// =====================================================
+// Playwright / Selenium artifacts
+// =====================================================
+
+const artifacts = [
+    "__playwright__binding__",
+    "__pwInitScripts",
+    "__webdriver_script_fn",
+    "__selenium_evaluate"
+];
+
+for(const a of artifacts){
+
+    if(window[a]){
+        add(40, `Automation artifact: ${a}`);
+    }
+}
+
+// =====================================================
+// Fake mobile detection
+// =====================================================
+
+if(isMobileUA && isDesktopPlatform){
+
+    add(
+        60,
+        "Mobile User-Agent with desktop platform"
+    );
+}
+
+// =====================================================
+// Desktop GPU on mobile
+// =====================================================
+
+if(isMobileUA && desktopGPU){
+
+    add(
+        50,
+        "Mobile User-Agent with desktop GPU"
+    );
+}
+
+// =====================================================
+// iPhone consistency
+// =====================================================
+
+if(isIPhone){
+
+    if(vendor !== "Apple Computer, Inc."){
+
+        add(
+            25,
+            "iPhone UA without Apple vendor"
+        );
+    }
+
+    if(touch < 1){
+
+        add(
+            40,
+            "iPhone UA without touch support"
+        );
+    }
+
+    if(!appleGPU){
+
+        add(
+            35,
+            "iPhone UA without Apple GPU"
+        );
+    }
+}
+
+// =====================================================
+// SwiftShader
+// =====================================================
+
+if(/SwiftShader/i.test(renderer)){
+
+    add(
+        35,
+        "SwiftShader software renderer"
+    );
+}
+
+// =====================================================
+// Missing languages
+// =====================================================
+
+if(
+    !navigator.languages ||
+    navigator.languages.length === 0
+){
+    add(
+        15,
+        "navigator.languages missing"
+    );
+}
+
+// =====================================================
+// Final verdict
+// =====================================================
+
+let verdict = "";
+let cls = "";
+
+if(risk <= 30){
+
+    verdict = "Likely Legitimate";
+    cls = "good";
+}
+else if(risk <= 80){
+
+    verdict = "Suspicious";
+    cls = "warn";
+}
+else{
+
+    verdict = "High Risk / Fake Device";
+    cls = "bad";
+}
+
+// =====================================================
+// Suggested action
+// =====================================================
+
+let action = "";
+
+if(risk <= 30){
+
+    action = "Allow";
+}
+else if(risk <= 80){
+
+    action = "Captcha / OTP Challenge";
+}
+else{
+
+    action = "Block or Delay";
+}
+
+// =====================================================
+// Render
+// =====================================================
+
+document.getElementById("output").innerHTML = `
+<pre>
+
+Risk Score : ${risk}
+
+Verdict    :
+<span class="${cls}">
+${verdict}
+</span>
+
+Action     : ${action}
+
+────────────────────────────
+
+User-Agent :
+${ua}
+
+────────────────────────────
+
+Platform   : ${platform}
+
+Vendor     : ${vendor}
+
+Touch      : ${touch}
+
+GPU Vendor : ${gpuVendor}
+
+GPU Render : ${renderer}
+
+────────────────────────────
+
+Reasons:
+
+${reasons.length ? reasons.join("\n") : "No major inconsistencies detected"}
+
+</pre>
+`;
+
+})();
+</script>
+
+</body>
+</html>
